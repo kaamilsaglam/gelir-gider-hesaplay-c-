@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="tr" class="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Açık Bankacılık PoC v3</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        body { background-color: #0f172a; -webkit-tap-highlight-color: transparent; }
+        
+        .mobile-container {
+            max-width: 480px; margin: 0 auto; 
+            height: 100vh; position: relative; box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            overflow: hidden; display: flex; flex-direction: column;
+        }
+        
+        .touch-target { min-height: 44px; min-width: 44px; display: flex; align-items: center; justify-content: center; }
+        .bottom-sheet { transform: translateY(100%); transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+        .bottom-sheet.open { transform: translateY(0); }
+        .overlay { opacity: 0; pointer-events: none; transition: opacity 0.3s ease; }
+        .overlay.open { opacity: 1; pointer-events: auto; }
+        .toast { transform: translateY(-150%); transition: transform 0.3s ease; }
+        .toast.show { transform: translateY(0); }
+        
+        /* Custom dark mode utility overrides if needed */
+        .dark .bg-gray-50 { background-color: #1e293b; }
+        .dark .text-gray-800 { color: #f8fafc; }
+        .dark .bg-white { background-color: #0f172a; border-color: #334155; }
+        .dark .border-gray-100, .dark .border-gray-200 { border-color: #334155; }
+        .dark .text-gray-500 { color: #94a3b8; }
+        .dark .nav-bg { background-color: #1e293b; border-color: #334155; }
+    </style>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: { colors: { primary: '#4f46e5', secondary: '#10b981', danger: '#ef4444', warning: '#f59e0b' } }
+            }
+        }
+    </script>
+</head>
+<body class="dark:bg-gray-900 bg-gray-100">
+
+<!-- AUTHENTICATION VIEW (Step 1) -->
+<div id="auth-view" class="mobile-container bg-white dark:bg-gray-900 z-[60] absolute inset-0 flex flex-col justify-center p-6">
+    <div class="text-center mb-8">
+        <div class="w-16 h-16 bg-primary text-white rounded-2xl flex items-center justify-center text-3xl mx-auto mb-4 shadow-lg shadow-indigo-200 dark:shadow-none">
+            <i class="fa-solid fa-shield-halved"></i>
+        </div>
+        <h2 class="text-2xl font-bold text-gray-800">Güvenli Giriş</h2>
+        <p class="text-sm text-gray-500 mt-2">Finansal asistanınıza güvenle bağlanın</p>
+    </div>
+
+    <form onsubmit="handleLoginSubmit(event)" class="space-y-4">
+        <div>
+            <label class="block text-xs font-semibold text-gray-500 mb-1">E-posta</label>
+            <input type="email" id="auth-email" required placeholder="ornek@mail.com" class="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-sm focus:outline-none focus:border-primary dark:bg-gray-800 dark:text-white">
+        </div>
+        <div>
+            <label class="block text-xs font-semibold text-gray-500 mb-1">Şifre</label>
+            <input type="password" id="auth-password" required placeholder="••••••••" class="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-sm focus:outline-none focus:border-primary dark:bg-gray-800 dark:text-white">
+        </div>
+        <button type="submit" class="w-full bg-primary text-white font-bold rounded-xl p-4 mt-2 active:bg-indigo-700">Devam Et</button>
+    </form>
+
+    <div class="relative flex py-5 items-center">
+        <div class="flex-grow border-t border-gray-200"></div>
+        <span class="flex-shrink-0 mx-4 text-gray-400 text-xs">Veya OAuth</span>
+        <div class="flex-grow border-t border-gray-200"></div>
+    </div>
+
+    <div class="space-y-3">
+        <button onclick="handleOAuthLogin('google')" class="w-full bg-white dark:bg-gray-800 border border-gray-200 text-gray-700 dark:text-gray-200 font-semibold rounded-xl p-3 flex items-center justify-center gap-3 active:bg-gray-50 touch-target">
+            <img src="https://cdn-icons-png.flaticon.com/512/2991/2991148.png" class="w-5 h-5" alt="Google"> Google ile Devam Et
+        </button>
+        <button onclick="handleOAuthLogin('apple')" class="w-full bg-black text-white font-semibold rounded-xl p-3 flex items-center justify-center gap-3 active:bg-gray-800 touch-target">
+            <i class="fa-brands fa-apple text-xl mb-1"></i> Apple ile Devam Et
+        </button>
+    </div>
+</div>
+
+<!-- 2FA OTP VIEW (Step 2) -->
+<div id="otp-view" class="mobile-container bg-white dark:bg-gray-900 z-[70] absolute inset-0 flex flex-col justify-center p-6 hidden">
+    <div class="text-center mb-8">
+        <div class="w-16 h-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center text-3xl mx-auto mb-4">
+            <i class="fa-solid fa-lock"></i>
+        </div>
+        <h2 class="text-2xl font-bold text-gray-800">Çift Aşamalı Doğrulama</h2>
+        <p class="text-sm text-gray-500 mt-2">Cihazınıza gönderilen 6 haneli kodu giriniz.</p>
+    </div>
+
+    <form onsubmit="handleVerifyOTP(event)" class="space-y-6">
+        <div class="flex justify-center gap-2">
+            <input type="text" id="otp-input" maxlength="6" required autocomplete="off" class="w-3/4 text-center tracking-[1em] font-mono bg-gray-50 border border-gray-200 rounded-xl p-4 text-2xl font-bold text-gray-800 focus:outline-none focus:border-primary dark:bg-gray-800 dark:text-white" placeholder="••••••">
+        </div>
+        <p class="text-xs text-center text-gray-400">İpucu: PoC testi için "123456" girin.</p>
+        <button type="submit" class="w-full bg-primary text-white font-bold rounded-xl p-4 active:bg-indigo-700 shadow-lg">Doğrula ve Giriş Yap</button>
+        <button type="button" onclick="cancelOTP()" class="w-full text-gray-500 font-semibold p-2">İptal</button>
+    </form>
+</div>
+
+<!-- MAIN APP VIEW -->
+<div id="app-view" class="mobile-container hidden">
+    <!-- Dynamic Header (Colors change based on Liquidity Index) -->
+    <header id="main-header" class="bg-primary text-white p-4 sticky top-0 z-20 shadow-md transition-colors duration-500">
+        <div class="flex justify-between items-center mb-2">
+            <div>
+                <h1 class="text-xs font-medium opacity-80 uppercase tracking-wider">Net Likidite <span id="li-status" class="ml-2 font-bold px-1.5 py-0.5 rounded bg-black/20 text-[9px]"></span></h1>
+                <h2 class="text-2xl font-bold" id="total-balance">₺0,00</h2>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="navigate('profile')" class="w-8 h-8 bg-white/20 rounded-full flex items-center justify-center touch-target active:bg-white/30">
+                    <i class="fa-solid fa-gear text-sm"></i>
+                </button>
+            </div>
+        </div>
+        <p id="header-risk-msg" class="text-[10px] font-medium bg-black/20 p-1.5 rounded-lg hidden">
+            <!-- Dynamic Risk Text -->
+        </p>
+    </header>
+
+    <main class="flex-1 overflow-y-auto no-scrollbar pb-24 bg-gray-50" id="main-content">
+        <!-- Dashboard View -->
+        <div id="view-dashboard" class="p-4 space-y-4">
+            
+            <div class="flex gap-3">
+                <button onclick="generateAndShowAdvisoryReport()" class="flex-1 bg-gradient-to-r from-indigo-500 to-purple-600 text-white p-3 rounded-xl shadow-sm shadow-indigo-200 flex flex-col items-center justify-center gap-1 font-medium active:opacity-90 touch-target dark:shadow-none">
+                    <i class="fa-solid fa-file-invoice text-lg"></i>
+                    <span class="text-xs">Finansal Rapor</span>
+                </button>
+                <button onclick="openBottomSheet('recommendations')" class="flex-1 bg-white p-3 rounded-xl shadow-sm border border-gray-100 flex flex-col items-center justify-center gap-1 text-gray-700 font-medium active:bg-gray-50 touch-target dark:text-white">
+                    <i class="fa-solid fa-wand-magic-sparkles text-primary text-lg"></i>
+                    <span class="text-xs">Borç Tavsiyesi</span>
+                </button>
+            </div>
+
+            <!-- Spending Chart -->
+            <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+                <h3 class="text-sm font-bold text-gray-800 mb-3">Aylık Nakit Akışı</h3>
+                <div class="relative h-48 w-full flex justify-center">
+                    <canvas id="spendingChart"></canvas>
+                </div>
+            </div>
+            
+        </div>
+
+        <!-- Banks/Accounts View -->
+        <div id="view-banks" class="hidden p-4 space-y-6">
+            <div>
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2"><i class="fa-solid fa-building-columns text-primary"></i> Varlıklar & Nakit</h3>
+                    <button onclick="openBottomSheet('add-cash')" class="text-xs bg-primary/10 text-primary font-bold px-3 py-1.5 rounded-lg touch-target">Elden Nakit Ekle</button>
+                </div>
+                <div id="accounts-list" class="space-y-3"></div>
+            </div>
+
+            <div>
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="text-sm font-bold text-gray-800 flex items-center gap-2"><i class="fa-solid fa-credit-card text-danger"></i> Yükümlülükler</h3>
+                </div>
+                <div id="debts-list" class="space-y-3"></div>
+            </div>
+        </div>
+
+        <!-- Profile & Settings View -->
+        <div id="view-profile" class="hidden p-4 space-y-6">
+            <div class="text-center py-6 bg-white rounded-xl shadow-sm border border-gray-100">
+                <div class="w-20 h-20 bg-gray-200 rounded-full mx-auto mb-3 flex items-center justify-center text-3xl text-gray-400">
+                    <i class="fa-solid fa-user"></i>
+                </div>
+                <h3 class="font-bold text-gray-800 text-lg" id="profile-email">user@mail.com</h3>
+                <p class="text-xs text-gray-500">Doğrulanmış Kullanıcı</p>
+            </div>
+
+            <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden divide-y divide-gray-50">
+                <div class="p-4 flex justify-between items-center">
+                    <div class="flex items-center gap-3">
+                        <i class="fa-solid fa-moon text-gray-400"></i>
+                        <span class="text-sm font-semibold text-gray-800">Koyu Tema (Dark Mode)</span>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer touch-target">
+                        <input type="checkbox" id="theme-toggle" class="sr-only peer" onchange="toggleTheme()">
+                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                    </label>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div class="flex items-center gap-3">
+                        <i class="fa-solid fa-fingerprint text-gray-400"></i>
+                        <span class="text-sm font-semibold text-gray-800">Biyometrik Giriş</span>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer touch-target">
+                        <input type="checkbox" checked class="sr-only peer">
+                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                    </label>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div class="flex items-center gap-3">
+                        <i class="fa-solid fa-user-shield text-gray-400"></i>
+                        <span class="text-sm font-semibold text-gray-800">Veri Anonimleştirme</span>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer touch-target">
+                        <input type="checkbox" class="sr-only peer">
+                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                    </label>
+                </div>
+            </div>
+
+            <button onclick="handleLogout()" class="w-full bg-red-50 text-red-600 font-bold rounded-xl p-4 active:bg-red-100 border border-red-100">Güvenli Çıkış Yap</button>
+        </div>
+    </main>
+
+    <!-- Bottom Navigation Bar -->
+    <nav class="nav-bg bg-white border-t border-gray-200 absolute bottom-0 w-full z-20 pb-safe">
+        <div class="flex justify-around items-center h-16">
+            <button onclick="navigate('dashboard')" class="flex flex-col items-center justify-center w-full h-full text-gray-500 nav-btn" data-target="dashboard">
+                <i class="fa-solid fa-chart-pie text-xl mb-1"></i>
+                <span class="text-[10px] font-medium">Özet</span>
+            </button>
+            <button onclick="navigate('banks')" class="flex flex-col items-center justify-center w-full h-full text-gray-500 nav-btn" data-target="banks">
+                <i class="fa-solid fa-building-columns text-xl mb-1"></i>
+                <span class="text-[10px] font-medium">Varlıklar</span>
+            </button>
+            <button onclick="navigate('profile')" class="flex flex-col items-center justify-center w-full h-full text-gray-500 nav-btn" data-target="profile">
+                <i class="fa-solid fa-user text-xl mb-1"></i>
+                <span class="text-[10px] font-medium">Profil</span>
+            </button>
+        </div>
+    </nav>
+</div>
+
+<!-- Overlays & Modals -->
+<div id="global-overlay" class="overlay absolute inset-0 bg-black/60 z-40 backdrop-blur-sm" onclick="closeAllModals()"></div>
+
+<!-- Manual Cash Ledger Bottom Sheet -->
+<div id="bs-add-cash" class="bottom-sheet absolute bottom-0 left-0 right-0 bg-white dark:bg-gray-900 rounded-t-3xl z-50 p-6 flex flex-col max-h-[90vh]">
+    <div class="w-12 h-1.5 bg-gray-200 rounded-full mx-auto mb-6"></div>
+    <h3 class="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2"><i class="fa-solid fa-wallet text-secondary"></i> Elden Nakit İşlemi</h3>
+    <form onsubmit="handleAddManualCash(event)" class="space-y-4">
+        <div>
+            <label class="block text-xs font-semibold text-gray-500 mb-1">Tutar (₺)</label>
+            <input type="number" step="0.01" id="mc-amount" required class="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-lg font-bold text-gray-800 focus:outline-none focus:border-primary dark:bg-gray-800 dark:text-white">
+        </div>
+        <div>
+            <label class="block text-xs font-semibold text-gray-500 mb-1">İşlem Yönü</label>
+            <select id="mc-type" class="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-sm focus:outline-none focus:border-primary dark:bg-gray-800 dark:text-white">
+                <option value="credit">Cüzdana Nakit Ekle (Gelir)</option>
+                <option value="debit">Cüzdandan Harcama (Gider)</option>
+            </select>
+        </div>
+        <button type="submit" class="w-full bg-secondary text-white font-bold rounded-xl p-4 mt-4 active:bg-green-600">Kaydet</button>
+    </form>
+</div>
+
+<!-- Financial Intelligence Advisory Report Modal -->
+<div id="bs-advisory" class="bottom-sheet absolute bottom-0 left-0 right-0 bg-white dark:bg-gray-900 rounded-t-3xl z-50 flex flex-col h-[85vh]">
+    <div class="p-6 pb-4 border-b border-gray-100 flex justify-between items-center">
+        <div>
+            <h3 class="text-xl font-bold text-gray-800 flex items-center gap-2"><i class="fa-solid fa-file-invoice text-primary"></i> Finansal Zeka Raporu</h3>
+            <p class="text-xs text-gray-500 mt-1">Yapay Zeka Destekli Analiz & Tavsiyeler</p>
+        </div>
+        <button onclick="closeAllModals()" class="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center text-gray-500"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    
+    <div class="p-6 overflow-y-auto no-scrollbar space-y-6">
+        <div>
+            <h4 class="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Aylık Durum Analizi</h4>
+            <p class="text-sm text-gray-700 dark:text-gray-200 leading-relaxed bg-gray-50 dark:bg-gray-800 p-4 rounded-xl" id="adv-monthly-analysis"></p>
+        </div>
+        <div>
+            <h4 class="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Gelecek 7 Günlük Yol Haritası</h4>
+            <p class="text-sm text-gray-700 dark:text-gray-200 leading-relaxed bg-blue-50 dark:bg-blue-900/30 p-4 rounded-xl border border-blue-100 dark:border-blue-800" id="adv-roadmap"></p>
+        </div>
+    </div>
+</div>
+
+<!-- Recommendations Bottom Sheet -->
+<div id="bs-recommendations" class="bottom-sheet absolute bottom-0 left-0 right-0 bg-gray-50 dark:bg-gray-800 rounded-t-3xl z-50 flex flex-col max-h-[85vh]">
+    <div class="bg-white dark:bg-gray-900 p-6 pb-4 rounded-t-3xl shadow-sm z-10 flex justify-between items-center">
+        <div>
+            <h3 class="text-xl font-bold text-gray-800 flex items-center gap-2"><i class="fa-solid fa-wand-magic-sparkles text-primary"></i> Akıllı Ödeme Planı</h3>
+            <p class="text-xs text-gray-500 mt-1">Algoritmik borç önceliklendirme listesi.</p>
+        </div>
+        <button onclick="closeAllModals()" class="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center text-gray-500"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="overflow-y-auto p-4 space-y-3 no-scrollbar pb-10" id="recommendations-list"></div>
+</div>
+
+<!-- Toast -->
+<div id="toast" class="toast absolute top-4 left-4 right-4 bg-gray-900 text-white p-4 rounded-xl shadow-lg z-[100] flex items-center gap-3">
+    <i class="fa-solid fa-circle-info text-blue-400 text-xl"></i>
+    <p id="toast-message" class="text-sm font-medium"></p>
+</div>
+
+<script>
+    /** STATE MANAGEMENT & SECURITY */
+    const initialState = {
+        authStage: 'login', // 'login', 'otp', 'authenticated'
+        currentUser: null,
+        currentView: 'dashboard',
+        theme: 'light',
+        sessionTimeoutTimer: null,
+        
+        // Mock Data
+        accounts: [
+            { id: 'acc_garanti', bank_id: 'Garanti BBVA', type: 'checking', current_balance: 5500.00, available_balance: 5500.00, color: '#00a859' },
+            { id: 'acc_isbank', bank_id: 'İş Bankası', type: 'savings', current_balance: 2000.00, available_balance: 2000.00, color: '#005baa' },
+            { id: 'acc_wallet', bank_id: 'Fiziki Cüzdan', type: 'cash', current_balance: 850.00, available_balance: 850.00, color: '#10b981' }
+        ],
+        debts: [
+            { 
+                id: 'cc_akbank', bank_id: 'Akbank', type: 'credit_card', 
+                current_debt: 8500.00, statement_balance: 8500.00, minimum_payment: 3400.00,
+                due_date: Date.now() + (3 * 24 * 60 * 60 * 1000), // Due in 3 days
+                interest_rate_rollover: 0.0425, interest_rate_late: 0.0455, is_overdue: false, color: '#e30a17'
+            },
+            {
+                id: 'ln_ziraat', bank_id: 'Ziraat Bankası', type: 'loan',
+                remaining_principal: 45000.00, next_installment_amount: 5500.00,
+                due_date: Date.now() + (15 * 24 * 60 * 60 * 1000), // due in 15 days
+                interest_rate_annual: 0.35, is_overdue: false, color: '#e10514'
+            }
+        ],
+        activeModals: []
+    };
+
+    let state = { ...initialState };
+    
+    function setState(updater) {
+        state = { ...state, ...(typeof updater === 'function' ? updater(state) : updater) };
+        render(); 
+    }
+
+    /** AUTHENTICATION & SECURITY (2FA & Session) */
+    function handleLoginSubmit(e) {
+        e.preventDefault();
+        const email = document.getElementById('auth-email').value;
+        state.currentUser = { email };
+        setState({ authStage: 'otp' });
+        showToast("OTP Kodu e-postanıza gönderildi.");
+    }
+
+    function handleOAuthLogin(provider) {
+        state.currentUser = { email: `user@${provider}.com`, provider };
+        setState({ authStage: 'otp' });
+        showToast("Güvenlik doğrulaması gerekiyor.");
+    }
+
+    function handleVerifyOTP(e) {
+        e.preventDefault();
+        const code = document.getElementById('otp-input').value;
+        if(code === '123456') {
+            setState({ authStage: 'authenticated' });
+            showToast("Giriş Başarılı.");
+            resetSessionTimer();
+        } else {
+            showToast("Hatalı kod. (123456 giriniz)");
+        }
+    }
+
+    function cancelOTP() { setState({ authStage: 'login', currentUser: null }); }
+    
+    function handleLogout() {
+        clearTimeout(state.sessionTimeoutTimer);
+        setState({ authStage: 'login', currentUser: null, activeModals: [], currentView: 'dashboard' });
+        showToast("Güvenli çıkış yapıldı.");
+    }
+
+    function resetSessionTimer() {
+        if(state.authStage !== 'authenticated') return;
+        clearTimeout(state.sessionTimeoutTimer);
+        // 5 Minutes (300,000 ms) Inactivity Timeout
+        state.sessionTimeoutTimer = setTimeout(() => {
+            handleLogout();
+            showToast("Oturum zaman aşımına uğradı. Güvenliğiniz için çıkış yapıldı.");
+        }, 300000);
+    }
+    
+    // Listen to user interaction to reset timer
+    ['click', 'touchstart', 'scroll', 'keypress'].forEach(evt => 
+        document.addEventListener(evt, resetSessionTimer, {passive: true})
+    );
+
+    /** THEME ENGINE */
+    function toggleTheme() {
+        const isDark = document.getElementById('theme-toggle').checked;
+        setState({ theme: isDark ? 'dark' : 'light' });
+        if(isDark) document.documentElement.classList.add('dark');
+        else document.documentElement.classList.remove('dark');
+    }
+
+    /** UTILS */
+    function formatMoney(amount) {
+        return new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY' }).format(amount);
+    }
+    function showToast(message) {
+        const toast = document.getElementById('toast');
+        document.getElementById('toast-message').innerText = message;
+        toast.classList.add('show');
+        setTimeout(() => toast.classList.remove('show'), 3000);
+    }
+    function navigate(viewName) { setState({ currentView: viewName }); }
+    function openBottomSheet(id) { setState({ activeModals: [...state.activeModals, id] }); }
+    function closeAllModals() { setState({ activeModals: [] }); }
+
+    /** MANUAL CASH LEDGER */
+    function handleAddManualCash(e) {
+        e.preventDefault();
+        const amount = parseFloat(document.getElementById('mc-amount').value);
+        const type = document.getElementById('mc-type').value;
+        
+        const accs = [...state.accounts];
+        const walletIdx = accs.findIndex(a => a.id === 'acc_wallet');
+        
+        if (type === 'credit') {
+            accs[walletIdx].current_balance += amount;
+            accs[walletIdx].available_balance += amount;
+        } else {
+            accs[walletIdx].current_balance -= amount;
+            accs[walletIdx].available_balance -= amount;
+        }
+        
+        setState({ accounts: accs });
+        closeAllModals();
+        document.getElementById('mc-amount').value = '';
+        showToast("Fiziki cüzdan güncellendi.");
+    }
+
+    /** LIQUIDITY INDEX ALGORITHM & HEADER LOGIC */
+    function calculateLiquidityIndex() {
+        const totalLiquidity = state.accounts.reduce((sum, a) => sum + a.available_balance, 0);
+        
+        const now = Date.now();
+        const sevenDays = 7 * 24 * 60 * 60 * 1000;
+        
+        let upcomingLiabilities = 0;
+        state.debts.forEach(d => {
+            if (d.due_date && (d.due_date - now) >= 0 && (d.due_date - now) <= sevenDays) {
+                upcomingLiabilities += (d.minimum_payment || d.next_installment_amount || 0);
+            }
+        });
+
+        let LI = upcomingLiabilities === 0 ? 999 : (totalLiquidity / upcomingLiabilities);
+        
+        let colorClass, statusText, riskMsg;
+        if (LI > 1.5) {
+            colorClass = 'bg-green-600'; statusText = 'GÜVENLİ';
+            riskMsg = null;
+        } else if (LI >= 1.0) {
+            colorClass = 'bg-yellow-500'; statusText = 'RİSKLİ';
+            riskMsg = "7 gün içindeki ödemeleriniz için nakit varlığınız sınırda.";
+        } else {
+            colorClass = 'bg-red-600'; statusText = 'KRİTİK AÇIK';
+            riskMsg = `Dikkat: Yaklaşan ${formatMoney(upcomingLiabilities)} ödemeniz için nakitiniz yetersiz.`;
+        }
+
+        return { LI, totalLiquidity, upcomingLiabilities, colorClass, statusText, riskMsg };
+    }
+
+    /** ADVISORY REPORT ENGINE (Natural Language Gen) */
+    function generateAndShowAdvisoryReport() {
+        const liData = calculateLiquidityIndex();
+        
+        const analysisText = `Bu ay nakit varlıklarınız toplamı ${formatMoney(liData.totalLiquidity)} olarak hesaplanmıştır. Kredi kartı limit kullanımınız olağan sınırların altındadır, ancak elden nakit dengenizi stabil tuttuğunuz gözlemlenmiştir. Finansal sağlığınız genel hatlarıyla yönetilebilir durumdadır.`;
+        
+        let roadmapText = `Önümüzdeki 7 gün içerisinde ödenmesi gereken ${formatMoney(liData.upcomingLiabilities)} tutarında zorunlu yükümlülüğünüz bulunuyor. `;
+        if (liData.LI > 1.5) {
+            roadmapText += `Mevcut nakit varlığınız bu ödemeleri fazlasıyla karşılıyor. Güvenli likidite alanındasınız. Artan nakdinizi değerlendirmek için faiz veya yatırım araçlarını gözden geçirebilirsiniz.`;
+        } else if (liData.LI >= 1.0) {
+            roadmapText += `Nakit varlığınız borçları karşılıyor ancak işlem sonrasında likidite riskiniz (Sarı Seviye) doğacaktır. Ayın geri kalanı için lüks harcamalarınızı kısmanız önerilir.`;
+        } else {
+            roadmapText += `Mevcut nakit varlığınız, yaklaşan borçlarınızı karşılamaya yetmiyor (Kırmızı Seviye). Kredi notunuzun düşmemesi için acilen ${formatMoney(liData.upcomingLiabilities - liData.totalLiquidity)} tutarında ek kaynağa veya ödeme erteleme opsiyonlarına başvurmanız gerekmektedir.`;
+        }
+
+        document.getElementById('adv-monthly-analysis').innerText = analysisText;
+        document.getElementById('adv-roadmap').innerText = roadmapText;
+        
+        openBottomSheet('advisory');
+    }
+
+    /** RENDER LOGIC */
+    function renderLists() {
+        document.getElementById('accounts-list').innerHTML = state.accounts.map(acc => `
+            <div class="bg-white dark:bg-gray-800 p-4 rounded-xl shadow-sm border border-gray-100 flex justify-between items-center">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-lg flex items-center justify-center text-white font-bold text-sm" style="background-color: ${acc.color}">
+                        ${acc.type === 'cash' ? '<i class="fa-solid fa-wallet"></i>' : acc.bank_id.charAt(0)}
+                    </div>
+                    <div>
+                        <h4 class="text-sm font-bold text-gray-800">${acc.bank_id}</h4>
+                        <span class="text-gray-500 text-[10px] font-medium">${acc.type === 'cash' ? 'Fiziki Cüzdan' : 'Banka Hesabı'}</span>
+                    </div>
+                </div>
+                <div class="text-right"><p class="text-sm font-bold text-gray-800">${formatMoney(acc.available_balance)}</p></div>
+            </div>
+        `).join('');
+
+        document.getElementById('debts-list').innerHTML = state.debts.map(debt => {
+            let dueDays = Math.ceil((debt.due_date - Date.now()) / (1000*60*60*24));
+            let amountLabel = debt.type === 'credit_card' ? 'Güncel Borç' : 'Kalan Anapara';
+            let amountVal = debt.type === 'credit_card' ? debt.current_debt : debt.remaining_principal;
+
+            return `
+            <div class="bg-white dark:bg-gray-800 p-4 rounded-xl shadow-sm border border-gray-100">
+                <div class="flex justify-between items-center mb-2">
+                    <div class="flex items-center gap-2">
+                        <div class="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-xs" style="background-color: ${debt.color}">${debt.bank_id.charAt(0)}</div>
+                        <div>
+                            <h4 class="text-sm font-bold text-gray-800">${debt.bank_id} ${debt.type==='loan'?'Kredisi':'Kartı'}</h4>
+                            <span class="text-[10px] font-medium text-gray-500">Son Ödeme: ${dueDays} Gün</span>
+                        </div>
+                    </div>
+                    <div class="text-right">
+                        <p class="text-[10px] text-gray-500">${amountLabel}</p>
+                        <p class="text-sm font-bold text-gray-800">${formatMoney(amountVal)}</p>
+                    </div>
+                </div>
+                <div class="pt-2 border-t border-gray-100 flex justify-between text-xs">
+                    <span class="text-gray-500">Asgari/Taksit Tutarı:</span>
+                    <span class="font-bold text-gray-800">${formatMoney(debt.minimum_payment || debt.next_installment_amount)}</span>
+                </div>
+            </div>
+            `;
+        }).join('');
+    }
+
+    function render() {
+        // Toggle Auth Flow Views
+        document.getElementById('auth-view').classList.toggle('hidden', state.authStage !== 'login');
+        document.getElementById('otp-view').classList.toggle('hidden', state.authStage !== 'otp');
+        document.getElementById('app-view').classList.toggle('hidden', state.authStage !== 'authenticated');
+        if(state.authStage === 'authenticated') document.getElementById('app-view').classList.add('flex');
+
+        if(state.authStage !== 'authenticated') return;
+
+        // Liquidity Index & Dynamic Header
+        const liData = calculateLiquidityIndex();
+        const header = document.getElementById('main-header');
+        header.className = `text-white p-4 sticky top-0 z-20 shadow-md transition-colors duration-500 ${liData.colorClass}`;
+        
+        document.getElementById('total-balance').innerText = formatMoney(liData.totalLiquidity);
+        document.getElementById('li-status').innerText = liData.statusText;
+        
+        const riskMsgEl = document.getElementById('header-risk-msg');
+        if(liData.riskMsg) {
+            riskMsgEl.classList.remove('hidden');
+            riskMsgEl.innerText = liData.riskMsg;
+        } else {
+            riskMsgEl.classList.add('hidden');
+        }
+
+        // Profile text
+        if(state.currentUser) document.getElementById('profile-email').innerText = state.currentUser.email;
+
+        // Nav Active
+        document.querySelectorAll('.nav-btn').forEach(btn => {
+            if(btn.dataset.target === state.currentView) {
+                btn.classList.add('text-primary'); btn.classList.remove('text-gray-500');
+            } else {
+                btn.classList.remove('text-primary'); btn.classList.add('text-gray-500');
+            }
+        });
+
+        // Views
+        document.getElementById('view-dashboard').classList.toggle('hidden', state.currentView !== 'dashboard');
+        document.getElementById('view-banks').classList.toggle('hidden', state.currentView !== 'banks');
+        document.getElementById('view-profile').classList.toggle('hidden', state.currentView !== 'profile');
+
+        if (state.currentView === 'banks') renderLists();
+
+        // Modals
+        const overlay = document.getElementById('global-overlay');
+        if (state.activeModals.length > 0) {
+            overlay.classList.add('open'); document.body.style.overflow = 'hidden'; 
+        } else {
+            overlay.classList.remove('open'); document.body.style.overflow = '';
+        }
+
+        document.getElementById('bs-add-cash').classList.toggle('open', state.activeModals.includes('add-cash'));
+        document.getElementById('bs-advisory').classList.toggle('open', state.activeModals.includes('advisory'));
+        document.getElementById('bs-recommendations').classList.toggle('open', state.activeModals.includes('recommendations'));
+    }
+
+    window.addEventListener('DOMContentLoaded', () => { render(); });
+</script>
+</body>
+</html>
